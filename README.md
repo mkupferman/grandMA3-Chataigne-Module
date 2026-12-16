@@ -107,3 +107,7 @@ of whether those parameters were added in the learning phase. If the plugin
 believes your sequence is on/running, the _Running_ value will be `true`,
 and `false` when off/stopped. This can be especially useful in mapping sequences
 to status indicators.
+
+## Boothmate
+
+If you run grandMA3 in a club, [Boothmate](https://github.com/yastefan/boothmate) might be interesting: a small standalone companion that syncs grandMA3 to CDJs (Pro DJ Link) and Ableton Link and maps MIDI controllers with LED feedback. For everything beyond that, Chataigne and this module remain the more flexible choice.
