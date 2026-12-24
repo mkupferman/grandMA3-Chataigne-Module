@@ -1,6 +1,12 @@
 var sequenceContainer = {};
 var sync_queue = [[], [], [], []];
 
+// When grandMA3 sends several values at once, a two-way mapping can write an older one back
+// after newer ones arrived. Values received this recently are not sent back. grandMA3
+// observed sending up to about 35 per second while a fader moves rapidly, so this is more than enough
+var ECHO_SECONDS = 0.2;
+var ECHO_COUNT = 16;
+
 function init() {
   script.log("grandMA3 module loaded");
 }
@@ -37,18 +43,39 @@ function moduleParameterChanged(param) {
 
 function moduleValueChanged(value) {
   if (value.getParent().getParent().name == "sequences") {
-    if (value.name.indexOf("fader") == 0) {
-      moveSequenceFader(parseInt(value.getParent().name, 10), 0, value.name, value.get());
-    }
-    else {
-      pushSequenceButton(parseInt(value.getParent().name, 10), 0, value.name, value.get());
-    }
+    sendSequenceValue(value);
   }
   else if (value.getParent().name == "control") {
     setControl(value.name, value.get());
   }
   else if (value.getParent().getParent().name == "startshow") {
     setFX(value.getParent().name, value.name, value.get());
+  }
+}
+
+// Send a changed sequence value to grandMA3, unless grandMA3 already has it
+function sendSequenceValue(param) {
+  var command = param.niceName; // The grandMA3 command, e.g. "Go+". The name would have been "go_"
+
+  // Running is a status calculated by this module, not a grandMA3 command
+  if (command == "Running") return;
+
+  var known = getKnownValues(param);
+  var newValue = param.get();
+  if (isKnownValue(known, newValue)) return;
+
+  // From here on, going back to an earlier value is a new change and not an echo
+  for (var i = 0; i < ECHO_COUNT; i++) {
+    known.values[i] = newValue;
+  }
+  known.latest = newValue;
+
+  var sequenceNumber = parseInt(param.getParent().name, 10);
+  if (command.indexOf("Fader") == 0) {
+    moveSequenceFader(sequenceNumber, 0, command, newValue);
+  }
+  else {
+    pushSequenceButton(sequenceNumber, 0, command, newValue);
   }
 }
 
@@ -262,10 +289,10 @@ function oscEvent(address, args) {
   }
 }
 
-// Helper function to parse and scale fader values
+// Helper function to parse and scale fader values, limited to 0-1
 function parseAndScaleFaderValue(valueString, range) {
   var value = parseFloat(valueString);
-  return (value === value) ? value / range : valueString; // Check if not NaN
+  return (value === value) ? Math.max(0, Math.min(1, value / range)) : valueString; // Check if not NaN
 }
 
 // Helper function to update sequence name with description
@@ -459,23 +486,60 @@ function processExistingParameters(sequence_container, command, args, isFader, r
 
   if (args.length == 2) {
     // Simple on/off commands: Off 1, Flash 1
-    param.set(args[1]);
+    applyReceivedValue(param, args[1]);
   } else if (args.length == 3) {
     if (isFader) {
       // Fader commands: FaderMaster 1 99.5, FaderSpeed 1 50.0, etc.
       // For fader commands, the actual value is in args[2]
       var faderValue = parseAndScaleFaderValue(args[2], range);
-      param.set(faderValue);
+      applyReceivedValue(param, faderValue);
     } else {
       // Button commands with descriptions: Go+ 1 "s1 1 Cue", On 1 "s1 1 Cue"
       updateSequenceName(sequence_container, sequence, args[2]);
-      param.set(args[1]);
+      applyReceivedValue(param, args[1]);
     }
   } else if (args.length >= 4) {
     // 4+ arg messages (if any exist)
     updateSequenceName(sequence_container, sequence, args[3]);
-    param.set(parseAndScaleFaderValue(args[2], range));
+    applyReceivedValue(param, isFader ? parseAndScaleFaderValue(args[2], range) : args[1]);
   }
+}
+
+// Helper function to get the values grandMA3 is known to have had. They are kept on the
+// parameter, in lists of a fixed size, because a list is not safe to read on one thread
+// while another adds to it
+function getKnownValues(param) {
+  if (param.knownValues === undefined) {
+    var known = { latest: null, values: [], times: [], next: 0 };
+    for (var i = 0; i < ECHO_COUNT; i++) {
+      known.values.push(-1);
+      known.times.push(0);
+    }
+    param.knownValues = known;
+  }
+  return param.knownValues;
+}
+
+// Helper function to check if grandMA3 has a value, or sent it a moment ago
+function isKnownValue(known, value) {
+  if (value == known.latest) return true;
+
+  var oldestTime = util.getTime() - ECHO_SECONDS;
+  for (var i = 0; i < ECHO_COUNT; i++) {
+    if (value == known.values[i] && known.times[i] > oldestTime) return true;
+  }
+  return false;
+}
+
+// Helper function to apply a value received from grandMA3. It is remembered first, because
+// set() makes moduleValueChanged run on another thread, possibly right away
+function applyReceivedValue(param, receivedValue) {
+  var known = getKnownValues(param);
+  known.values[known.next] = receivedValue;
+  known.times[known.next] = util.getTime();
+  known.next = (known.next + 1) % ECHO_COUNT;
+  known.latest = receivedValue;
+  param.set(receivedValue);
 }
 
 function processSequence(sequence, args) {
