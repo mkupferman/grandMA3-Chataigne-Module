@@ -103,6 +103,11 @@ Learned values are saved with your Chataigne project. Projects saved with an old
 version of this plugin did not keep them, so those need to be taught once more and
 saved again.
 
+To remove a sequence you no longer need, click the remove button next to it in the
+plugin's _Values_ (this cannot be undone). _Clear Values_ in the plugin parameters
+removes everything, including the _Control_ and _Startshow_ values, which come back
+when you reopen the project.
+
 The plugin features a special parameter in each sequence's value container
 called _Running_. As long as the plugin has simply learned about the existence
 of a sequence, it will attempt to track and follow any changes from MA3 (e.g.

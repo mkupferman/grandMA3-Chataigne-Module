@@ -9,6 +9,14 @@ var ECHO_COUNT = 16;
 
 function init() {
   script.log("grandMA3 module loaded");
+
+  // Sequences learned with an older version of this module are not removable yet
+  if (local.values.sequences) {
+    var sequence_containers = local.values.sequences.getContainers();
+    for (var i = 0; i < sequence_containers.length; i++) {
+      makeRemovable(sequence_containers[i]);
+    }
+  }
 }
 
 function getCompatibility() {
@@ -38,6 +46,7 @@ function isSequenceOscAddress(address) {
 }
 
 function moduleParameterChanged(param) {
+  if (!param.isParameter()) return; // A trigger, such as Clear Values, has no value to log
   script.log(param.name + " parameter changed, new value: " + param.get());
 }
 
@@ -298,7 +307,6 @@ function parseAndScaleFaderValue(valueString, range) {
 // Global tracker for sequence running-states
 var SequenceStateTracker = {
   runningStates: {},
-  runningParams: {},
 
   getRunningState: function(sequence) {
     return this.runningStates[sequence];
@@ -306,14 +314,6 @@ var SequenceStateTracker = {
 
   setRunningState: function(sequence, state) {
     this.runningStates[sequence] = state;
-  },
-
-  getRunningParam: function(sequence) {
-    return this.runningParams[sequence];
-  },
-
-  setRunningParam: function(sequence, param) {
-    this.runningParams[sequence] = param;
   }
 };
 
@@ -354,12 +354,21 @@ var SAME_NAME_COMMANDS = {
 // Helper function to create sequence container
 function createSequenceContainer(sequence) {
   var parent_container = script.getParent().getParent().values.addContainer("Sequences");
-  return parent_container.addContainer(sequence);
+  var sequence_container = parent_container.addContainer(sequence);
+  makeRemovable(sequence_container);
+  return sequence_container;
+}
+
+// Helper function to give a container a remove button in Chataigne
+function makeRemovable(container) {
+  container.loadJSONData({ "removable": true });
 }
 
 // Helper function to get sequence container
 function getSequenceContainer(sequence) {
   var sequence_container = script.getParent().getParent().values.sequences[sequence];
+  // A removed container can still be found here, but it has no address anymore
+  if (sequence_container && sequence_container.getControlAddress() == null) return null;
   return sequence_container;
 }
 
@@ -391,14 +400,14 @@ function initializeSequenceState(sequence, runningParam) {
 
 // Helper function to get or create Running parameter
 function getRunningParameter(sequence, sequence_container) {
-  var existingParam = SequenceStateTracker.getRunningParam(sequence);
-  if (existingParam === undefined) {
-    var runningParamCreated = sequence_container.addBoolParameter("Running", "Running", false);
-    saveWithProject(runningParamCreated);
-    SequenceStateTracker.setRunningParam(sequence, runningParamCreated);
-    return runningParamCreated;
+  var runningParam = getLearnedParameter(sequence_container, "Running");
+  if (runningParam == null) {
+    runningParam = sequence_container.addBoolParameter("Running", "Running", false);
+    saveWithProject(runningParam);
+    // Forget the state from before the sequence was removed
+    SequenceStateTracker.setRunningState(sequence, undefined);
   }
-  return existingParam;
+  return runningParam;
 }
 
 // Helper function to save a parameter with the project. By default only its value is saved,
@@ -539,12 +548,12 @@ function processSequence(sequence, args) {
   var learnEnabled = local.parameters.learnFromOscInput.get();
 
   // Create container if it doesn't exist and learning is enabled
-  if (!sequence_container && learnEnabled) {
+  if (sequence_container == null && learnEnabled) {
     sequence_container = createSequenceContainer(sequence);
   }
 
   // Exit if no container exists
-  if (!sequence_container) {
+  if (sequence_container == null) {
     return;
   }
 
