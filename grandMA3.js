@@ -1,3 +1,44 @@
+// The OSC addresses of grandMA3 objects, without the object's own number at the end. The versions
+// are the values of the Compatibility parameter. When the addresses change in a new version of
+// grandMA3, add it here and to the Compatibility options in module.json
+var OSC_MAPS = {
+  "2.2": {
+    groups: { prefix: "14.14.1.5" },
+    sequences: { prefix: "14.14.1.6" },
+    grand: { prefix: "14.13.2" },
+    speed: { prefix: "14.13.3" },
+    playback: { prefix: "14.13.4" },
+    timing: { prefix: "14.13.5" }
+  },
+  "2.5": {
+    groups: { prefix: "14.14.1.6" },
+    sequences: { prefix: "14.14.1.7" },
+    grand: { prefix: "14.13.2" },
+    speed: { prefix: "14.13.3" },
+    playback: { prefix: "14.13.4" },
+    timing: { prefix: "14.13.5" }
+  }
+};
+
+// Helper function to list the object types of each version by their prefix
+function getOscTypes() {
+  var types = {};
+  var versions = util.getObjectProperties(OSC_MAPS);
+  for (var i = 0; i < versions.length; i++) {
+    var map = OSC_MAPS[versions[i]];
+    var names = util.getObjectProperties(map);
+    var typesByPrefix = {};
+    for (var j = 0; j < names.length; j++) {
+      typesByPrefix[map[names[j]].prefix] = names[j];
+    }
+    types[versions[i]] = typesByPrefix;
+  }
+  return types;
+}
+
+// Tells what a received address belongs to, e.g. OSC_TYPES["2.5"]["14.14.1.7"] is "sequences"
+var OSC_TYPES = getOscTypes();
+
 var sequenceContainer = {};
 var sync_queue = [[], [], [], []];
 
@@ -24,30 +65,10 @@ function init() {
   }
 }
 
-function getCompatibility() {
-  var p = local.parameters.compatibility;
-  if (!p) return "2.5";
-  var v = p.get();
-  if (v == undefined || v == null || v == "") return "2.5";
-  var s = "" + v;
-  // Enum.get() may be the option value ("2.2") or the option key ("2.2 - 2.4")
-  if (s == "2.2" || s.indexOf("2.2") == 0) return "2.2";
-  return "2.5";
-}
-
-function getSequenceAddressPrefix() {
-  if (getCompatibility() == "2.2") {
-    return "14.14.1.6";
-  }
-  return "14.14.1.7";
-}
-
-function getSequenceAddress(sequenceNumber) {
-  return "/" + getSequenceAddressPrefix() + "." + sequenceNumber;
-}
-
-function isSequenceOscAddress(address) {
-  return address.indexOf("/" + getSequenceAddressPrefix() + ".") == 0;
+// Helper function to get the address of an object, e.g. "/14.14.1.7.1" for sequence 1
+function getOscAddress(type, number) {
+  var map = OSC_MAPS[local.parameters.compatibility.get()];
+  return "/" + map[type].prefix + "." + number;
 }
 
 function moduleParameterChanged(param) {
@@ -208,33 +229,33 @@ function turnExecutorEncoder(page, executor, offset, multiplicator) {
 function moveSequenceFader(sequenceNumber, offset, fader, value) {
   var range = local.parameters.faderRange.get();
   sequenceNumber = sequenceNumber + offset;
-  local.send(getSequenceAddress(sequenceNumber), fader, 1, value*range);
+  local.send(getOscAddress("sequences", sequenceNumber), fader, 1, value*range);
 }
 
 function pushSequenceButton(sequenceNumber, offset, button, value) {
   sequenceNumber = sequenceNumber + offset;
   if(value) value = 1;
-  local.send(getSequenceAddress(sequenceNumber), button, value);
+  local.send(getOscAddress("sequences", sequenceNumber), button, value);
 }
 
 function moveGrandMasterFader(grandMaster, value) {
   var range = local.parameters.faderRange.get();
-  local.send("/14.13.2." + grandMaster, "FaderMaster", 1, value*range);
+  local.send(getOscAddress("grand", grandMaster), "FaderMaster", 1, value*range);
 }
 
 function moveGrandMasterBpmFader(grandMaster, value) {
   var range = local.parameters.faderRange.get();
-  local.send("/14.13.2." + grandMaster, "FaderMaster", 1, Math.pow(value, 0.5243838)/0.17118);
+  local.send(getOscAddress("grand", grandMaster), "FaderMaster", 1, Math.pow(value, 0.5243838)/0.17118);
 }
 
 function moveSpeedMasterFader(speedMaster, value) {
   var range = local.parameters.faderRange.get();
-  local.send("/14.13.3." + speedMaster, "FaderMaster", 1, value*range);
+  local.send(getOscAddress("speed", speedMaster), "FaderMaster", 1, value*range);
 }
 
 function moveSpeedMasterBpmFader(speedMaster, value) {
   var range = local.parameters.faderRange.get();
-  local.send("/14.13.3." + speedMaster, "FaderMaster", 1, Math.pow(value, 0.5243838)/0.17118);
+  local.send(getOscAddress("speed", speedMaster), "FaderMaster", 1, Math.pow(value, 0.5243838)/0.17118);
 }
 
 function turnEncoder(encoder, multiplicator, value) {
@@ -302,9 +323,12 @@ function selectPage(page) {
 
 function oscEvent(address, args) {
   var address_list = address.split(".");
+  var number = address_list[address_list.length - 1];
+  // What is left without the "/" and the number, e.g. "14.14.1.7"
+  var prefix = address.substring(1, address.length - number.length - 1);
 
-  if (isSequenceOscAddress(address)) {
-    processSequence(address_list[address_list.length - 1], args);
+  if (OSC_TYPES[local.parameters.compatibility.get()][prefix] == "sequences") {
+    processSequence(number, args);
   }
 }
 
