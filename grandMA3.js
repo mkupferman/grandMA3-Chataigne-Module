@@ -7,6 +7,11 @@ var sync_queue = [[], [], [], []];
 var ECHO_SECONDS = 0.2;
 var ECHO_COUNT = 16;
 
+// A mapping can write to a value as soon as it is learned. For this many seconds, changes to
+// that value are not sent, so that learning it does not move anything in grandMA3
+var LEARN_SECONDS = 1;
+var lastLearnedTime = 0;
+
 function init() {
   script.log("grandMA3 module loaded");
 
@@ -70,6 +75,11 @@ function sendSequenceValue(param) {
   if (command == "Running") return;
 
   var known = getKnownValues(param);
+  if (isWithinSeconds(known.learnedTime, LEARN_SECONDS)) {
+    param.set(known.latest); // Keep what grandMA3 has
+    return;
+  }
+
   var newValue = param.get();
   if (isKnownValue(known, newValue)) return;
 
@@ -472,6 +482,7 @@ function calculateFinalRunningState(sequenceState) {
 
 // Helper function to learn new parameters
 function learnNewParameter(sequence_container, command, isFader) {
+  lastLearnedTime = util.getTime(); // Before adding it, as a mapping can write to it right away
   var param;
   if (isFader) {
     param = sequence_container.addFloatParameter(command, command, 0, 0, 1);
@@ -507,7 +518,7 @@ function processExistingParameters(sequence_container, command, args, isFader, r
 // while another adds to it
 function getKnownValues(param) {
   if (param.knownValues === undefined) {
-    var known = { latest: null, values: [], times: [], next: 0 };
+    var known = { latest: null, values: [], times: [], next: 0, learnedTime: lastLearnedTime };
     for (var i = 0; i < ECHO_COUNT; i++) {
       known.values.push(-1);
       known.times.push(0);
@@ -521,11 +532,16 @@ function getKnownValues(param) {
 function isKnownValue(known, value) {
   if (value == known.latest) return true;
 
-  var oldestTime = util.getTime() - ECHO_SECONDS;
   for (var i = 0; i < ECHO_COUNT; i++) {
-    if (value == known.values[i] && known.times[i] > oldestTime) return true;
+    if (value == known.values[i] && isWithinSeconds(known.times[i], ECHO_SECONDS)) return true;
   }
   return false;
+}
+
+// Helper function to check if a time was less than this many seconds ago. It compares the
+// distance, because util.getTime() can reset to 0 after some time.
+function isWithinSeconds(time, seconds) {
+  return Math.abs(util.getTime() - time) < seconds;
 }
 
 // Helper function to apply a value received from grandMA3. It is remembered first, because
