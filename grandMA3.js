@@ -295,24 +295,10 @@ function parseAndScaleFaderValue(valueString, range) {
   return (value === value) ? Math.max(0, Math.min(1, value / range)) : valueString; // Check if not NaN
 }
 
-// Helper function to update sequence name with description
-function updateSequenceName(sequenceContainer, sequence, description) {
-  if (description) {
-    var label = description;
-    var semi = label.indexOf(";");
-    if (semi >= 0) {
-      label = label.substring(0, semi) + " " + label.substring(semi + 1, label.length);
-    }
-    sequenceContainer.setName(sequence + " | " + label, sequence);
-  }
-}
-
 // Global tracker for sequence running-states
 var SequenceStateTracker = {
   runningStates: {},
   runningParams: {},
-  // Storage for created parameters to avoid timing issues
-  createdParameters: {},
 
   getRunningState: function(sequence) {
     return this.runningStates[sequence];
@@ -328,16 +314,6 @@ var SequenceStateTracker = {
 
   setRunningParam: function(sequence, param) {
     this.runningParams[sequence] = param;
-  },
-
-  getCreatedParameter: function(sequence, command) {
-    var paramKey = sequence + "_" + command;
-    return this.createdParameters[paramKey];
-  },
-
-  setCreatedParameter: function(sequence, command, param) {
-    var paramKey = sequence + "_" + command;
-    this.createdParameters[paramKey] = param;
   }
 };
 
@@ -366,6 +342,15 @@ var FADER_COMMANDS = {
   "fadertemp": true
 };
 
+// Chataigne gives both commands of a pair the same internal name ("go_" or "___"). The first
+// one learned in a sequence keeps it, and the second one needs its own
+var SAME_NAME_COMMANDS = {
+  "Go+": { sameNameAs: "Go-", ownName: "goPlus" },
+  "Go-": { sameNameAs: "Go+", ownName: "goMinus" },
+  ">>>": { sameNameAs: "<<<", ownName: "goFastForward" },
+  "<<<": { sameNameAs: ">>>", ownName: "goFastBackward" }
+};
+
 // Helper function to create sequence container
 function createSequenceContainer(sequence) {
   var parent_container = script.getParent().getParent().values.addContainer("Sequences");
@@ -378,12 +363,23 @@ function getSequenceContainer(sequence) {
   return sequence_container;
 }
 
-// Helper function to initialize sequence state
-function initializeSequenceState(sequence) {
+// Helper function to get a learned parameter by its label, which is the grandMA3 command.
+// Its name can differ, e.g. "faderMaster" for "FaderMaster"
+function getLearnedParameter(sequence_container, command) {
+  var params = sequence_container.getControllables();
+  for (var i = 0; i < params.length; i++) {
+    if (params[i].niceName == command) return params[i];
+  }
+  return null;
+}
+
+// Helper function to initialize sequence state, starting from the Running value that was
+// saved with the project
+function initializeSequenceState(sequence, runningParam) {
   var existingState = SequenceStateTracker.getRunningState(sequence);
   if (!existingState) {
     var newState = {
-      permanent: false,
+      permanent: runningParam.get(),
       tempPositive: false,
       tempNegative: false
     };
@@ -398,10 +394,17 @@ function getRunningParameter(sequence, sequence_container) {
   var existingParam = SequenceStateTracker.getRunningParam(sequence);
   if (existingParam === undefined) {
     var runningParamCreated = sequence_container.addBoolParameter("Running", "Running", false);
+    saveWithProject(runningParamCreated);
     SequenceStateTracker.setRunningParam(sequence, runningParamCreated);
     return runningParamCreated;
   }
   return existingParam;
+}
+
+// Helper function to save a parameter with the project. By default only its value is saved,
+// which is not enough for Chataigne to create it again
+function saveWithProject(param) {
+  param.setAttribute("saveValueOnly", false);
 }
 
 // Helper function to parse command value
@@ -459,7 +462,7 @@ function calculateFinalRunningState(sequenceState) {
 }
 
 // Helper function to learn new parameters
-function learnNewParameter(sequence_container, sequence, command, args, isFader) {
+function learnNewParameter(sequence_container, command, isFader) {
   var param;
   if (isFader) {
     param = sequence_container.addFloatParameter(command, command, 0, 0, 1);
@@ -467,41 +470,26 @@ function learnNewParameter(sequence_container, sequence, command, args, isFader)
     param = sequence_container.addBoolParameter(command, command, 0);
   }
 
-  // Store the parameter globally to deal with timing issues in local.values
-  SequenceStateTracker.setCreatedParameter(sequence, command, param);
+  var pair = SAME_NAME_COMMANDS[command];
+  if (pair && getLearnedParameter(sequence_container, pair.sameNameAs) != null) {
+    param.setName(command, pair.ownName);
+  }
 
-  return sequence_container;
+  saveWithProject(param);
 }
 
 // Helper function to process existing parameters
-function processExistingParameters(sequence_container, command, args, isFader, range, sequence) {
-  // Try to get parameter from container first, then from our stored parameters
-  var param = sequence_container[command];
+function processExistingParameters(sequence_container, command, args, isFader, range) {
+  var param = getLearnedParameter(sequence_container, command);
+  if (param == null || args.length < 2) return;
 
-  if (!param) {
-    // Try to get from our stored parameters
-    param = SequenceStateTracker.getCreatedParameter(sequence, command);
-    if (!param) return;
-  }
-
-  if (args.length == 2) {
-    // Simple on/off commands: Off 1, Flash 1
+  // Any text after the value, such as the sequence or cue name, is not used
+  if (isFader && args.length >= 3) {
+    // Fader commands: FaderMaster 3 99.5, FaderSpeed 3 50.0, etc.
+    applyReceivedValue(param, parseAndScaleFaderValue(args[2], range));
+  } else {
+    // Button commands: Off 1, Flash 1, Go+ 1, etc.
     applyReceivedValue(param, args[1]);
-  } else if (args.length == 3) {
-    if (isFader) {
-      // Fader commands: FaderMaster 1 99.5, FaderSpeed 1 50.0, etc.
-      // For fader commands, the actual value is in args[2]
-      var faderValue = parseAndScaleFaderValue(args[2], range);
-      applyReceivedValue(param, faderValue);
-    } else {
-      // Button commands with descriptions: Go+ 1 "s1 1 Cue", On 1 "s1 1 Cue"
-      updateSequenceName(sequence_container, sequence, args[2]);
-      applyReceivedValue(param, args[1]);
-    }
-  } else if (args.length >= 4) {
-    // 4+ arg messages (if any exist)
-    updateSequenceName(sequence_container, sequence, args[3]);
-    applyReceivedValue(param, isFader ? parseAndScaleFaderValue(args[2], range) : args[1]);
   }
 }
 
@@ -561,13 +549,13 @@ function processSequence(sequence, args) {
   }
 
   // Learn new parameters if enabled
-  if(!sequence_container[command] && learnEnabled) {
-    learnNewParameter(sequence_container, sequence, command, args, isFader);
+  if(learnEnabled && getLearnedParameter(sequence_container, command) == null) {
+    learnNewParameter(sequence_container, command, isFader);
   }
 
-  // Initialize sequence state and get Running parameter
-  var sequenceState = initializeSequenceState(sequence);
+  // Get Running parameter and initialize sequence state
   var runningParam = getRunningParameter(sequence, sequence_container);
+  var sequenceState = initializeSequenceState(sequence, runningParam);
 
   // Process running state based on command
   var value = parseCommandValue(commandLower, args);
@@ -585,5 +573,5 @@ function processSequence(sequence, args) {
   }
 
   // Process existing parameters
-  processExistingParameters(sequence_container, command, args, isFader, range, sequence);
+  processExistingParameters(sequence_container, command, args, isFader, range);
 }

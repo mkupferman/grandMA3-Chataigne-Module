@@ -99,6 +99,10 @@ You only need to use _Learn from oscInput_ during this training phase. As long
 as _OSC Input_ is enabled and the plugin instance knows about your sequences,
 it will continue to receive and update whenever MA3 sends an OSC event.
 
+Learned values are saved with your Chataigne project. Projects saved with an older
+version of this plugin did not keep them, so those need to be taught once more and
+saved again.
+
 The plugin features a special parameter in each sequence's value container
 called _Running_. As long as the plugin has simply learned about the existence
 of a sequence, it will attempt to track and follow any changes from MA3 (e.g.
