@@ -21,8 +21,11 @@ The following functions are implemented in the plugin:
     - Move Sequence Fader
     - Push Sequence Button
     - Track Sequence Running Status
+- Group and World
+    - [Track Faders and Buttons](#groups-worlds--masters)
 - Master
     - Move Master Fader
+    - [Track Faders and Buttons](#groups-worlds--masters)
 - Speed
     - Move SpeedMaster Fader
     - [Move SpeedMaster BPM Fader](#bpm-faders)
@@ -119,6 +122,17 @@ of whether those parameters were added in the learning phase. If the plugin
 believes your sequence is on/running, the _Running_ value will be `true`,
 and `false` when off/stopped. This can be especially useful in mapping sequences
 to status indicators.
+
+### Groups, Worlds & Masters
+
+These are learned in the same way, but their values only follow grandMA3 and do not
+control it.
+
+- Buttons are triggers, except those you hold, such as _Flash_ or _Black_.
+- _Blind_, _ExecutorTime_ and _ExecutorXFade_ cannot be learned, because grandMA3 sends
+  the same message for all three.
+- The _World_ master is learned as the selected world, e.g. _Worlds_ > _1_.
+- If a sequence shows up as a group, check the **Compatibility** setting.
 
 ## Boothmate
 

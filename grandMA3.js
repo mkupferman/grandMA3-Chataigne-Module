@@ -11,25 +11,53 @@ var USER_GRAND_MASTERS = [
   "Blind"
 ];
 
+// These five report under a user profile, e.g. FaderSolo on "/14.19.2.1.1.1" for user profile 2.
+// The other three all report as FaderMaster on "/14.19.2.1.1", so they cannot be told apart
+var USER_PROFILES_PREFIX = "14.19";
+var USER_GRAND_MASTER_FADERS = {
+  "FaderHighlight": { master: "Highlight", path: "1.1.1" },
+  "FaderLowlight": { master: "Lowlight", path: "1.1.1" },
+  "FaderSolo": { master: "Solo", path: "1.1.1" },
+  "FaderTime": { master: "ProgramTime", path: "1.1.3" },
+  "FaderCrossFade": { master: "ProgramXFade", path: "1.1.3" }
+};
+
+// Helper function to list the names of numbered masters, e.g. "Speed1" to "Speed15"
+function getNumberedNames(name, count) {
+  var names = [];
+  for (var i = 1; i <= count; i++) {
+    names.push(name + i);
+  }
+  return names;
+}
+
+var SPEED_MASTERS = getNumberedNames("Speed", 15);
+SPEED_MASTERS.push("BPM");
+var PLAYBACK_MASTERS = getNumberedNames("Playback", 50);
+var TIMING_MASTERS = getNumberedNames("Timing", 50);
+
 // The OSC addresses of grandMA3 objects, without the object's own number at the end. The versions
 // are the values of the Compatibility parameter. When the addresses change in a new version of
-// grandMA3, add it here and to the Compatibility options in module.json
+// grandMA3, add it here and to the Compatibility options in module.json, and check the addresses
+// of the user profiles above
 var OSC_MAPS = {
   "2.2": {
+    worlds: { prefix: "14.14.1.1" },
     groups: { prefix: "14.14.1.5" },
     sequences: { prefix: "14.14.1.6" },
     grand: { prefix: "14.13.2", names: GRAND_MASTERS },
-    speed: { prefix: "14.13.3" },
-    playback: { prefix: "14.13.4" },
-    timing: { prefix: "14.13.5" }
+    speed: { prefix: "14.13.3", names: SPEED_MASTERS },
+    playback: { prefix: "14.13.4", names: PLAYBACK_MASTERS },
+    timing: { prefix: "14.13.5", names: TIMING_MASTERS }
   },
   "2.5": {
+    worlds: { prefix: "14.14.1.1" },
     groups: { prefix: "14.14.1.6" },
     sequences: { prefix: "14.14.1.7" },
     grand: { prefix: "14.13.2", names: GRAND_MASTERS },
-    speed: { prefix: "14.13.3" },
-    playback: { prefix: "14.13.4" },
-    timing: { prefix: "14.13.5" }
+    speed: { prefix: "14.13.3", names: SPEED_MASTERS },
+    playback: { prefix: "14.13.4", names: PLAYBACK_MASTERS },
+    timing: { prefix: "14.13.5", names: TIMING_MASTERS }
   }
 };
 
@@ -51,6 +79,17 @@ function getOscTypes() {
 
 // Tells what a received address belongs to, e.g. OSC_TYPES["2.5"]["14.14.1.7"] is "sequences"
 var OSC_TYPES = getOscTypes();
+
+// The containers in the module's values that hold the learned objects of each type
+var VALUE_CONTAINERS = {
+  worlds: ["Worlds"],
+  groups: ["Groups"],
+  sequences: ["Sequences"],
+  grand: ["Masters", "Grand"],
+  speed: ["Masters", "Speed"],
+  playback: ["Masters", "Playback"],
+  timing: ["Masters", "Timing"]
+};
 
 var sequenceContainer = {};
 var sync_queue = [[], [], [], []];
@@ -88,6 +127,13 @@ function getOscAddress(type, number) {
 function getOscNumber(type, name) {
   var map = OSC_MAPS[local.parameters.compatibility.get()];
   return map[type].names.indexOf(name) + 1;
+}
+
+// Helper function to get the name of a master by its number, or null if it does not exist.
+// Other objects, such as groups, have no names here and are known by their number
+function getOscName(type, number) {
+  var names = OSC_MAPS[local.parameters.compatibility.get()][type].names;
+  return names === undefined ? number : names[parseInt(number) - 1];
 }
 
 function moduleParameterChanged(param) {
@@ -351,10 +397,28 @@ function oscEvent(address, args) {
   var number = address_list[address_list.length - 1];
   // What is left without the "/" and the number, e.g. "14.14.1.7"
   var prefix = address.substring(1, address.length - number.length - 1);
+  var type = OSC_TYPES[local.parameters.compatibility.get()][prefix];
 
-  if (OSC_TYPES[local.parameters.compatibility.get()][prefix] == "sequences") {
+  if (type == "sequences") {
     processSequence(number, args);
   }
+  else if (type !== undefined) {
+    processObject(type, getOscName(type, number), args);
+  }
+  else {
+    processObject("grand", getUserGrandMaster(address, args[0]), args);
+  }
+}
+
+// Helper function to get the name of a Grand Master that reports under a user profile, or null
+// for any other address
+function getUserGrandMaster(address, command) {
+  var fader = USER_GRAND_MASTER_FADERS[command];
+  if (fader === undefined) return null;
+
+  var userProfile = address.split(".")[2];
+  var expected = "/" + USER_PROFILES_PREFIX + "." + userProfile + "." + fader.path;
+  return address == expected ? fader.master : null;
 }
 
 // Helper function to parse and scale fader values, limited to 0-1
@@ -402,7 +466,7 @@ var FADER_COMMANDS = {
 };
 
 // Chataigne gives both commands of a pair the same internal name ("go_" or "___"). The first
-// one learned in a sequence keeps it, and the second one needs its own
+// one learned in a container keeps it, and the second one needs its own
 var SAME_NAME_COMMANDS = {
   "Go+": { sameNameAs: "Go-", ownName: "goPlus" },
   "Go-": { sameNameAs: "Go+", ownName: "goMinus" },
@@ -410,12 +474,15 @@ var SAME_NAME_COMMANDS = {
   "<<<": { sameNameAs: ">>>", ownName: "goFastBackward" }
 };
 
-// Helper function to create sequence container
-function createSequenceContainer(sequence) {
-  var parent_container = script.getParent().getParent().values.addContainer("Sequences");
-  var sequence_container = parent_container.addContainer(sequence);
-  makeRemovable(sequence_container);
-  return sequence_container;
+// Helper function to create the container of an object, e.g. Masters > Grand > SoundOut
+function createObjectContainer(type, name) {
+  var container = script.getParent().getParent().values;
+  for (var i = 0; i < VALUE_CONTAINERS[type].length; i++) {
+    container = container.addContainer(VALUE_CONTAINERS[type][i]);
+  }
+  container = container.addContainer(name);
+  makeRemovable(container);
+  return container;
 }
 
 // Helper function to give a container a remove button in Chataigne
@@ -423,18 +490,28 @@ function makeRemovable(container) {
   container.loadJSONData({ "removable": true });
 }
 
-// Helper function to get sequence container
-function getSequenceContainer(sequence) {
-  var sequence_container = script.getParent().getParent().values.sequences[sequence];
-  // A removed container can still be found here, but it has no address anymore
-  if (sequence_container && sequence_container.getControlAddress() == null) return null;
-  return sequence_container;
+// Helper function to get the container of an object, or null if it was not learned
+function getObjectContainer(type, name) {
+  var container = script.getParent().getParent().values;
+  for (var i = 0; i < VALUE_CONTAINERS[type].length && container != null; i++) {
+    container = getContainerByLabel(container, VALUE_CONTAINERS[type][i]);
+  }
+  return container == null ? null : getContainerByLabel(container, name);
+}
+
+// Helper function to get a container by its label. Its name can differ, e.g. "bpm" for "BPM"
+function getContainerByLabel(parent, label) {
+  var containers = parent.getContainers();
+  for (var i = 0; i < containers.length; i++) {
+    if (containers[i].niceName == label) return containers[i];
+  }
+  return null;
 }
 
 // Helper function to get a learned parameter by its label, which is the grandMA3 command.
 // Its name can differ, e.g. "faderMaster" for "FaderMaster"
-function getLearnedParameter(sequence_container, command) {
-  var params = sequence_container.getControllables();
+function getLearnedParameter(container, command) {
+  var params = container.getControllables();
   for (var i = 0; i < params.length; i++) {
     if (params[i].niceName == command) return params[i];
   }
@@ -529,18 +606,36 @@ function calculateFinalRunningState(sequenceState) {
   return sequenceState.permanent;
 }
 
+// Helper function to get the container of an object. If learning is enabled, the object and the
+// command are learned first
+function getOrLearnContainer(type, name, command, isFader) {
+  var container = getObjectContainer(type, name);
+  if (!local.parameters.learnFromOscInput.get()) return container;
+
+  if (container == null) {
+    container = createObjectContainer(type, name);
+  }
+  if (getLearnedParameter(container, command) == null) {
+    learnNewParameter(container, type, command, isFader);
+  }
+  return container;
+}
+
 // Helper function to learn new parameters
-function learnNewParameter(sequence_container, command, isFader) {
+function learnNewParameter(container, type, command, isFader) {
   lastLearnedTime = util.getTime(); // Before adding it, as a mapping can write to it right away
   var param;
   if (isFader) {
-    param = sequence_container.addFloatParameter(command, command, 0, 0, 1);
+    param = container.addFloatParameter(command, command, 0, 0, 1);
+  } else if (type == "sequences" || TEMP_MODIFIERS[command.toLowerCase()] !== undefined) {
+    param = container.addBoolParameter(command, command, 0);
   } else {
-    param = sequence_container.addBoolParameter(command, command, 0);
+    // Not every press is followed by a release, and a boolean would then miss the next press
+    param = container.addTrigger(command, command);
   }
 
   var pair = SAME_NAME_COMMANDS[command];
-  if (pair && getLearnedParameter(sequence_container, pair.sameNameAs) != null) {
+  if (pair && getLearnedParameter(container, pair.sameNameAs) != null) {
     param.setName(command, pair.ownName);
   }
 
@@ -548,14 +643,17 @@ function learnNewParameter(sequence_container, command, isFader) {
 }
 
 // Helper function to process existing parameters
-function processExistingParameters(sequence_container, command, args, isFader, range) {
-  var param = getLearnedParameter(sequence_container, command);
+function processExistingParameters(container, command, args, isFader, range) {
+  var param = getLearnedParameter(container, command);
   if (param == null || args.length < 2) return;
 
   // Any text after the value, such as the sequence or cue name, is not used
   if (isFader && args.length >= 3) {
     // Fader commands: FaderMaster 3 99.5, FaderSpeed 3 50.0, etc.
     applyReceivedValue(param, parseAndScaleFaderValue(args[2], range));
+  } else if (!param.isParameter()) {
+    // A Trigger fires when its button is pressed, not when it is released
+    if (args[1] > 0) param.trigger();
   } else {
     // Button commands: Off 1, Flash 1, Go+ 1, etc.
     applyReceivedValue(param, args[1]);
@@ -604,27 +702,28 @@ function applyReceivedValue(param, receivedValue) {
   param.set(receivedValue);
 }
 
+// Learn and update the values of a group, a world or a master
+function processObject(type, name, args) {
+  if (name == null) return; // Not an object that can be learned
+
+  var command = args[0];
+  var isFader = command.toLowerCase().indexOf("fader") == 0;
+  var container = getOrLearnContainer(type, name, command, isFader);
+  if (container == null) return;
+
+  processExistingParameters(container, command, args, isFader, local.parameters.faderRange.get());
+}
+
 function processSequence(sequence, args) {
-  var sequence_container = getSequenceContainer(sequence);
   var range = local.parameters.faderRange.get();
   var command = args[0];
   var commandLower = command.toLowerCase();
   var isFader = commandLower.indexOf("fader") == 0;
-  var learnEnabled = local.parameters.learnFromOscInput.get();
-
-  // Create container if it doesn't exist and learning is enabled
-  if (sequence_container == null && learnEnabled) {
-    sequence_container = createSequenceContainer(sequence);
-  }
+  var sequence_container = getOrLearnContainer("sequences", sequence, command, isFader);
 
   // Exit if no container exists
   if (sequence_container == null) {
     return;
-  }
-
-  // Learn new parameters if enabled
-  if(learnEnabled && getLearnedParameter(sequence_container, command) == null) {
-    learnNewParameter(sequence_container, command, isFader);
   }
 
   // Get Running parameter and initialize sequence state
