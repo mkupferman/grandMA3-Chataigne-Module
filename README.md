@@ -23,7 +23,6 @@ The following functions are implemented in the plugin:
     - Track Sequence Running Status
 - Master
     - Move Master Fader
-    - [Move Master BPM Fader](#bpm-faders)
 - Speed
     - Move SpeedMaster Fader
     - [Move SpeedMaster BPM Fader](#bpm-faders)
@@ -52,7 +51,11 @@ grandMA3 2.5 changed the OSC syntax for sequences. A **Compatibility** dropdown 
 
 **2.5+ is the default.** If you are still on grandMA3 2.2–2.4, switch that dropdown or sequence control will not hit the right objects. This is a potentially breaking change if you update the module while running older than 2.5.
 
-This module requires grandMA3 **2.2 or later**.
+This module requires grandMA3 **2.2 or later**, because 2.2 changed the OSC addresses. It was tested with 2.4 and 2.5.
+
+**Move Master Fader** did not move the right master for _Blind_, _SoundOut_, _SoundIn_ and _SoundFade_. _Highlite_, _Lowlight_, _Solo_, _Blind_ and the program and executor masters must be moved with commands, so _Receive Command_ must be on in grandMA3's OSC settings.
+
+The Grand Masters _Speed_ and _ProgramSpeed_ do nothing and are only listed for older projects. grandMA3 1.9 removed _ProgramSpeed_ and took _Speed_ out of its menus, and 2.3 renamed _Speed_ to _Reserved_. **Move Master BPM Fader** only worked with those two and has been removed. Use **Move SpeedMaster BPM Fader** instead.
 
 ## Encoder
 
@@ -61,7 +64,7 @@ If you want other endless encoders supported, feel free to adapt the code and se
 
 ## BPM Faders
 
-The BPM faders allow to send BPM values (beats per minute) to executors or masters instead of values between 0 and 100%. This allows speeds in grandMA3 to be synchronized with external sources as:
+The BPM faders allow to send BPM values (beats per minute) to SpeedMasters instead of values between 0 and 100%. This allows speeds in grandMA3 to be synchronized with external sources as:
 
 - Ableton Link
 - Midiclock

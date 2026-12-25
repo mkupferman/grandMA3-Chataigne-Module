@@ -1,3 +1,16 @@
+// The Grand Masters in the order of their numbers, starting with 1
+var GRAND_MASTERS = [
+  "Master", "World", "Highlight", "Lowlight", "Solo", "Rate", "Reserved", "ProgramTime",
+  "ProgramXFade", "ExecutorTime", "ExecutorXFade", "Blind", "SoundOut", "SoundIn", "SoundFade"
+];
+
+// Each user profile has its own set of these Grand Masters. grandMA3 ignores their OSC address,
+// but they can be moved with a command
+var USER_GRAND_MASTERS = [
+  "Highlight", "Lowlight", "Solo", "ProgramTime", "ProgramXFade", "ExecutorTime", "ExecutorXFade",
+  "Blind"
+];
+
 // The OSC addresses of grandMA3 objects, without the object's own number at the end. The versions
 // are the values of the Compatibility parameter. When the addresses change in a new version of
 // grandMA3, add it here and to the Compatibility options in module.json
@@ -5,7 +18,7 @@ var OSC_MAPS = {
   "2.2": {
     groups: { prefix: "14.14.1.5" },
     sequences: { prefix: "14.14.1.6" },
-    grand: { prefix: "14.13.2" },
+    grand: { prefix: "14.13.2", names: GRAND_MASTERS },
     speed: { prefix: "14.13.3" },
     playback: { prefix: "14.13.4" },
     timing: { prefix: "14.13.5" }
@@ -13,7 +26,7 @@ var OSC_MAPS = {
   "2.5": {
     groups: { prefix: "14.14.1.6" },
     sequences: { prefix: "14.14.1.7" },
-    grand: { prefix: "14.13.2" },
+    grand: { prefix: "14.13.2", names: GRAND_MASTERS },
     speed: { prefix: "14.13.3" },
     playback: { prefix: "14.13.4" },
     timing: { prefix: "14.13.5" }
@@ -69,6 +82,12 @@ function init() {
 function getOscAddress(type, number) {
   var map = OSC_MAPS[local.parameters.compatibility.get()];
   return "/" + map[type].prefix + "." + number;
+}
+
+// Helper function to get the number of an object by its name, or 0 if this version has none
+function getOscNumber(type, name) {
+  var map = OSC_MAPS[local.parameters.compatibility.get()];
+  return map[type].names.indexOf(name) + 1;
 }
 
 function moduleParameterChanged(param) {
@@ -240,12 +259,18 @@ function pushSequenceButton(sequenceNumber, offset, button, value) {
 
 function moveGrandMasterFader(grandMaster, value) {
   var range = local.parameters.faderRange.get();
-  local.send(getOscAddress("grand", grandMaster), "FaderMaster", 1, value*range);
-}
-
-function moveGrandMasterBpmFader(grandMaster, value) {
-  var range = local.parameters.faderRange.get();
-  local.send(getOscAddress("grand", grandMaster), "FaderMaster", 1, Math.pow(value, 0.5243838)/0.17118);
+  var number = getOscNumber("grand", grandMaster);
+  if (number == 0) {
+    script.logWarning("grandMA3 has no Grand Master " + grandMaster + " anymore, nothing was sent");
+  }
+  else if (USER_GRAND_MASTERS.indexOf(grandMaster) != -1) {
+    // Master 2 is grandMA3's category for the Grand Masters, e.g. "Master 2.12" is Blind.
+    // Commands always use percent, not the fader range
+    sendCommand("FaderMaster Master 2." + number + " At " + util.toStringFixed(value*100, 2));
+  }
+  else {
+    local.send(getOscAddress("grand", number), "FaderMaster", 1, value*range);
+  }
 }
 
 function moveSpeedMasterFader(speedMaster, value) {
