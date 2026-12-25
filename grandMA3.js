@@ -253,7 +253,7 @@ function moveSequenceFader(sequenceNumber, offset, fader, value) {
 
 function pushSequenceButton(sequenceNumber, offset, button, value) {
   sequenceNumber = sequenceNumber + offset;
-  if(value) value = 1;
+  value = value ? 1 : 0; // A mapping can pass 0.0, which grandMA3 does not accept as a release
   local.send(getOscAddress("sequences", sequenceNumber), button, value);
 }
 
