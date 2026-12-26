@@ -11,8 +11,9 @@ var USER_GRAND_MASTERS = [
   "Blind"
 ];
 
-// These five report under a user profile, e.g. FaderSolo on "/14.19.2.1.1.1" for user profile 2.
-// The other three all report as FaderMaster on "/14.19.2.1.1", so they cannot be told apart
+// These five report under a user profile, e.g. FaderSolo on "/14.19.2.1.1.1" for user profile 2,
+// and can also be moved there. The other three all report as FaderMaster on "/14.19.2.1.1", so
+// they cannot be told apart
 var USER_PROFILES_PREFIX = "14.19";
 var USER_GRAND_MASTER_FADERS = {
   "FaderHighlight": { master: "Highlight", path: "1.1.1" },
@@ -123,10 +124,11 @@ function getOscAddress(type, number) {
   return "/" + map[type].prefix + "." + number;
 }
 
-// Helper function to get the number of an object by its name, or 0 if this version has none
+// Helper function to get the number of an object by its name, or 0 if this version has none.
+// Other objects, such as groups, are known by their number
 function getOscNumber(type, name) {
-  var map = OSC_MAPS[local.parameters.compatibility.get()];
-  return map[type].names.indexOf(name) + 1;
+  var names = OSC_MAPS[local.parameters.compatibility.get()][type].names;
+  return names === undefined ? parseInt(name) : names.indexOf(name) + 1;
 }
 
 // Helper function to get the name of a master by its number, or null if it does not exist.
@@ -142,8 +144,8 @@ function moduleParameterChanged(param) {
 }
 
 function moduleValueChanged(value) {
-  if (value.getParent().getParent().name == "sequences") {
-    sendSequenceValue(value);
+  if (VALUE_CONTAINERS[value.getParent().getParent().name] !== undefined) {
+    sendLearnedValue(value);
   }
   else if (value.getParent().name == "control") {
     setControl(value.name, value.get());
@@ -153,8 +155,8 @@ function moduleValueChanged(value) {
   }
 }
 
-// Send a changed sequence value to grandMA3, unless grandMA3 already has it
-function sendSequenceValue(param) {
+// Send a changed value of a learned object to grandMA3, unless grandMA3 already has it
+function sendLearnedValue(param) {
   var command = param.niceName; // The grandMA3 command, e.g. "Go+". The name would have been "go_"
 
   // Running is a status calculated by this module, not a grandMA3 command
@@ -162,7 +164,15 @@ function sendSequenceValue(param) {
 
   var known = getKnownValues(param);
   if (isWithinSeconds(known.learnedTime, LEARN_SECONDS)) {
-    param.set(known.latest); // Keep what grandMA3 has
+    if (param.isParameter()) param.set(known.latest); // Keep what grandMA3 has
+    return;
+  }
+
+  var address = getLearnedAddress(param);
+  if (address == null) return;
+
+  if (!param.isParameter()) {
+    if (!isWithinSeconds(known.firedTime, ECHO_SECONDS)) pushButton(address, command, 1);
     return;
   }
 
@@ -175,13 +185,24 @@ function sendSequenceValue(param) {
   }
   known.latest = newValue;
 
-  var sequenceNumber = parseInt(param.getParent().name, 10);
   if (command.indexOf("Fader") == 0) {
-    moveSequenceFader(sequenceNumber, 0, command, newValue);
+    moveFader(address, command, newValue);
   }
   else {
-    pushSequenceButton(sequenceNumber, 0, command, newValue);
+    pushButton(address, command, newValue);
   }
+}
+
+// Helper function to get the address of a learned value, or null if this version has none
+function getLearnedAddress(param) {
+  var container = param.getParent();
+  if (USER_GRAND_MASTERS.indexOf(container.niceName) != -1) {
+    return param.getAttribute("description"); // See keepAddress
+  }
+
+  var type = container.getParent().name;
+  var number = getOscNumber(type, container.niceName);
+  return number == 0 ? null : getOscAddress(type, number);
 }
 
 function setControl(command, value) {
@@ -291,20 +312,27 @@ function turnExecutorEncoder(page, executor, offset, multiplicator) {
   }
 }
 
-function moveSequenceFader(sequenceNumber, offset, fader, value) {
+// Helper function to move a fader of the object with this address
+function moveFader(address, fader, value) {
   var range = local.parameters.faderRange.get();
-  sequenceNumber = sequenceNumber + offset;
-  local.send(getOscAddress("sequences", sequenceNumber), fader, 1, value*range);
+  local.send(address, fader, 1, value*range);
+}
+
+// Helper function to press or release a button of the object with this address
+function pushButton(address, button, value) {
+  value = value ? 1 : 0; // A mapping can pass 0.0, which grandMA3 does not accept as a release
+  local.send(address, button, value);
+}
+
+function moveSequenceFader(sequenceNumber, offset, fader, value) {
+  moveFader(getOscAddress("sequences", sequenceNumber + offset), fader, value);
 }
 
 function pushSequenceButton(sequenceNumber, offset, button, value) {
-  sequenceNumber = sequenceNumber + offset;
-  value = value ? 1 : 0; // A mapping can pass 0.0, which grandMA3 does not accept as a release
-  local.send(getOscAddress("sequences", sequenceNumber), button, value);
+  pushButton(getOscAddress("sequences", sequenceNumber + offset), button, value);
 }
 
 function moveGrandMasterFader(grandMaster, value) {
-  var range = local.parameters.faderRange.get();
   var number = getOscNumber("grand", grandMaster);
   if (number == 0) {
     script.logWarning("grandMA3 has no Grand Master " + grandMaster + " anymore, nothing was sent");
@@ -315,13 +343,12 @@ function moveGrandMasterFader(grandMaster, value) {
     sendCommand("FaderMaster Master 2." + number + " At " + util.toStringFixed(value*100, 2));
   }
   else {
-    local.send(getOscAddress("grand", number), "FaderMaster", 1, value*range);
+    moveFader(getOscAddress("grand", number), "FaderMaster", value);
   }
 }
 
 function moveSpeedMasterFader(speedMaster, value) {
-  var range = local.parameters.faderRange.get();
-  local.send(getOscAddress("speed", speedMaster), "FaderMaster", 1, value*range);
+  moveFader(getOscAddress("speed", speedMaster), "FaderMaster", value);
 }
 
 function moveSpeedMasterBpmFader(speedMaster, value) {
@@ -403,10 +430,10 @@ function oscEvent(address, args) {
     processSequence(number, args);
   }
   else if (type !== undefined) {
-    processObject(type, getOscName(type, number), args);
+    processObject(type, getOscName(type, number), address, args);
   }
   else {
-    processObject("grand", getUserGrandMaster(address, args[0]), args);
+    processObject("grand", getUserGrandMaster(address, args[0]), address, args);
   }
 }
 
@@ -640,6 +667,15 @@ function learnNewParameter(container, type, command, isFader) {
   }
 
   saveWithProject(param);
+  getKnownValues(param); // Notes when it was learned
+}
+
+// Helper function to keep the address of a user profile's Grand Master as the description of its
+// value. It has the number of the user profile, and the description is saved with the project
+function keepAddress(param, address) {
+  if (param != null && param.getAttribute("description") != address) {
+    param.setAttribute("description", address);
+  }
 }
 
 // Helper function to process existing parameters
@@ -653,7 +689,7 @@ function processExistingParameters(container, command, args, isFader, range) {
     applyReceivedValue(param, parseAndScaleFaderValue(args[2], range));
   } else if (!param.isParameter()) {
     // A Trigger fires when its button is pressed, not when it is released
-    if (args[1] > 0) param.trigger();
+    if (args[1] > 0) fireReceivedTrigger(param);
   } else {
     // Button commands: Off 1, Flash 1, Go+ 1, etc.
     applyReceivedValue(param, args[1]);
@@ -665,7 +701,9 @@ function processExistingParameters(container, command, args, isFader, range) {
 // while another adds to it
 function getKnownValues(param) {
   if (param.knownValues === undefined) {
-    var known = { latest: null, values: [], times: [], next: 0, learnedTime: lastLearnedTime };
+    var known = {
+      latest: null, values: [], times: [], next: 0, learnedTime: lastLearnedTime, firedTime: 0
+    };
     for (var i = 0; i < ECHO_COUNT; i++) {
       known.values.push(-1);
       known.times.push(0);
@@ -702,8 +740,15 @@ function applyReceivedValue(param, receivedValue) {
   param.set(receivedValue);
 }
 
+// Helper function to fire a Trigger for a button pressed in grandMA3. The time is recorded first, so
+// anything that fires it again in response is sent back
+function fireReceivedTrigger(param) {
+  getKnownValues(param).firedTime = util.getTime();
+  param.trigger();
+}
+
 // Learn and update the values of a group, a world or a master
-function processObject(type, name, args) {
+function processObject(type, name, address, args) {
   if (name == null) return; // Not an object that can be learned
 
   var command = args[0];
@@ -711,6 +756,9 @@ function processObject(type, name, args) {
   var container = getOrLearnContainer(type, name, command, isFader);
   if (container == null) return;
 
+  if (USER_GRAND_MASTERS.indexOf(name) != -1) {
+    keepAddress(getLearnedParameter(container, command), address);
+  }
   processExistingParameters(container, command, args, isFader, local.parameters.faderRange.get());
 }
 

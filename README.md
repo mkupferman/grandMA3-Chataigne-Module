@@ -22,10 +22,10 @@ The following functions are implemented in the plugin:
     - Push Sequence Button
     - Track Sequence Running Status
 - Group and World
-    - [Track Faders and Buttons](#groups-worlds--masters)
+    - [Track and Control Faders and Buttons](#groups-worlds--masters)
 - Master
     - Move Master Fader
-    - [Track Faders and Buttons](#groups-worlds--masters)
+    - [Track and Control Faders and Buttons](#groups-worlds--masters)
 - Speed
     - Move SpeedMaster Fader
     - [Move SpeedMaster BPM Fader](#bpm-faders)
@@ -125,8 +125,7 @@ to status indicators.
 
 ### Groups, Worlds & Masters
 
-These are learned in the same way, but their values only follow grandMA3 and do not
-control it.
+These are learned in the same way, and their values work in both directions.
 
 - Buttons are triggers, except those you hold, such as _Flash_ or _Black_.
 - _Blind_, _ExecutorTime_ and _ExecutorXFade_ cannot be learned, because grandMA3 sends
